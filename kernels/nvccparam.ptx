@@ -1,0 +1,36 @@
+//
+// NVCC spells a by-value struct parameter as `.param .align 8 .b8 NAME[bytes]`,
+// and the body then reaches it through a materialized address: it takes the
+// struct's address with `mov.b64 %rd, NAME_param_0` and reads fields as
+// `ld.param.f32 [%rd+off]`. Neither spelling appears in a hand-written corpus.
+// Each block multiplies the struct's two floats and stores the product to its
+// slot: out[blockIdx.x] = a * b.
+//
+.version 8.8
+.target sm_90
+.address_size 64
+
+.visible .entry nvccparam(
+    .param .align 8 .b8 nvccparam_param_0[16],
+    .param .u64 nvccparam_param_1
+)
+{
+    .reg .b32 %r<2>;
+    .reg .f32 %f<5>;
+    .reg .b64 %rd<5>;
+
+    mov.u32 %r1, %ctaid.x;
+
+    ld.param.u64 %rd1, [nvccparam_param_1];
+    mov.b64 %rd2, nvccparam_param_0;
+    ld.param.f32 %f1, [%rd2];
+    ld.param.f32 %f2, [%rd2+4];
+    mul.f32 %f3, %f1, %f2;
+
+    cvt.u64.u32 %rd3, %r1;
+    shl.b64 %rd4, %rd3, 2;
+    add.u64 %rd4, %rd1, %rd4;
+    st.global.f32 [%rd4], %f3;
+
+    ret;
+}
