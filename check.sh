@@ -234,6 +234,19 @@ else
   echo "FAIL  mbarbulk tile[0] was $bulk_word bits; wanted 1.0f"; fail=1
 fi
 
+# The by-value struct parameter of the NVCC 12.9 era: a `[bytes]` extent in the
+# declaration, and a body that reaches the struct through a materialized address.
+printf '\x00\x00\x40\x40\x00\x00\xa0\x40\x00\x00\x00\x00\x00\x00\x00\x00' > "$TMP/nvpp_struct.bin"
+"$WEFT" run kernels/nvccparam.ptx --kernel nvccparam --grid 4 --threads 1 \
+    --buffers 16,4 --buffer-bytes 0=1,1=4 --load 0="$TMP/nvpp_struct.bin" \
+    --cpu-only --dump 1="$TMP/nvpp_out.bin" >/dev/null
+nvpp_out="$(od -An -tf4 -v "$TMP/nvpp_out.bin" | tr -d ' \n')"
+if [ "$nvpp_out" = "15151515" ]; then
+  echo "ok    nvccparam 3.0f x 5.0f reached all four blocks through the struct parameter"
+else
+  echo "FAIL  nvccparam read $nvpp_out; wanted 15151515"; fail=1
+fi
+
 runf kernels/mbarbulkst.ptx mbarbulkst --grid 1 --threads 1 --buffers 4
 "$WEFT" run kernels/mbarbulkst.ptx --kernel mbarbulkst --grid 1 --threads 1 --buffers 4 \
     --cpu-only --dump 0="$TMP/bulkst.bin" >/dev/null

@@ -1039,6 +1039,13 @@ std::string Emitter::emit(const std::string& raw) {
             return addr == "0" ? at_base : ("(" + at_base + " + " + addr + ")");
           }
           if (sc != scalars.end()) return "(" + ty + ")" + param_of(sc->second);
+          if (name.empty()) {
+            // ptxas materialized the by-value struct's address into a register
+            // (`mov.b64 %rd1, NAME_param_0`), then reaches it as [%rd1+off]. That
+            // register holds the buffer's base pointer: a read through it is an
+            // ordinary typed device-style load, which is what `a` already spells.
+            return "*((" + ty_mem + "*)(uintptr_t)(" + a + "))";
+          }
           err = "unknown parameter '" + name + "'";
           return "0";
         }
@@ -6188,11 +6195,22 @@ static TranslateResult translate_ptx_impl(const std::string& raw,
       return false;
     };
     std::vector<PtxParam> pdecl;
-    for (const std::string& p : split_top(src.substr(paren + 1, close - paren - 1), ',')) {
+    for (const std::string& p0 : split_top(src.substr(paren + 1, close - paren - 1), ',')) {
+      const std::string p = trim(p0);
       if (p.empty()) continue;
       std::vector<std::string> toks = split_top(p, ' ');
       PtxParam pd;
       pd.name = toks.back();
+      {
+        // A by-value struct parameter arrives as `.param .align N .b8 NAME[bytes]`.
+        // The body spells the name bare, so drop the extent, and bind it as a
+        // buffer: the CPU hands the kernel a pointer to the host struct.
+        const size_t lb2 = pd.name.find('[');
+        if (lb2 != std::string::npos) {
+          pd.name.resize(lb2);
+          pd.ptr = true;
+        }
+      }
       for (const auto& t : toks) {
         if (t == ".u64" || t == ".b64" || t == ".s64" || t == ".ptr") pd.ptr = true;
         if (pd.type.empty() && value_token(t)) pd.type = t.substr(1);
